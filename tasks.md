@@ -2,613 +2,668 @@
 
 ## Status
 
-**Current Phase**: Phase 0 ✅ COMPLETE | Next: Phase 1 (Instrumentation)
+**Current Phase**: Phase 0 COMPLETE | Next: Phase 1 (Real Instrumentation)
 
 **Last Updated**: June 3, 2026
 
 ## Overview
 
-This document breaks down the Glassbox requirements into prioritized tasks organized by phase.
+Glassbox is a mechanistic interpretability research instrument. The roadmap below is intentionally implementation-grade: each phase specifies concrete APIs, model assumptions, tensor shapes, failure modes, tests, and acceptance criteria.
 
-**Guiding principle**: Research capabilities first, APIs later. MATS reviewers care about scientifically valid results, not dashboards or REST endpoints.
+**Guiding principle**: research capabilities first, APIs later. MATS reviewers care about scientifically valid results, reproducibility, and causal evidence, not dashboards.
 
-Each phase produces a concrete, working increment that moves toward answering:
+The product should answer:
+
 - **Why did the model do X?**
 - **What internal mechanism caused X?**
+- **How strong is the evidence, and does it reproduce?**
 
-The final artifact is not a platform; it's a publication-quality experiment runner.
+The final artifact is a publication-quality experiment runner plus a small Python/CLI surface for causal tracing, localization, circuit discovery, and reporting.
 
 ---
 
-## Phase 0: Foundation and cleanup ✅ COMPLETE
+## Cross-cutting Implementation Standards
 
-These tasks establish the project structure and remove legacy code.
+These rules apply to every phase. A task is not done unless these are satisfied where relevant.
+
+- [ ] Every public dataclass has explicit typed fields, shape comments, and validation in `__post_init__` where invalid shapes or empty results would corrupt downstream analysis.
+- [ ] Every tensor-producing method documents device, dtype, batch convention, sequence convention, and whether tensors are detached CPU copies or live model tensors.
+- [ ] Every stochastic path accepts a seed and records the seed in result metadata.
+- [ ] Every intervention is reversible, scoped to a run unless explicitly persistent, and has a restoration test.
+- [ ] Every report includes the model name, model revision if available, tokenizer name, dataset split, sample IDs, seed, intervention spec, metric spec, and package versions when practical.
+- [ ] Every CLI command exits non-zero on invalid inputs and writes both machine-readable JSON and human-readable Markdown when it produces experimental results.
+- [ ] Tests avoid requiring `gpt2-large` for normal CI. Use `sshleifer/tiny-gpt2` or a tiny local fake transformer for fast tests, and mark heavyweight model tests separately.
+- [ ] No `NotImplementedError` remains in modules that belong to completed phases.
+
+---
+
+## Phase 0: Foundation and Cleanup COMPLETE
+
+Phase 0 established the skeleton and removed visualization-first scope.
 
 **Completion Date**: June 3, 2026
 
-### Task 0.1: Project initialization and cleanup ✅
+### Task 0.1: Project Initialization and Cleanup COMPLETE
 
-- [x] Remove all existing visualization-focused code from `backend/api/app.py`.
-- [x] Delete unused legacy modules (`old_*`, `legacy_*`).
-- [x] Remove frontend `package.json` dependencies on fancy charting libraries.
-- [x] Create a clean git branch: `research-platform`.
-- [x] Add `requirements.txt` with only essential packages: `fastapi`, `uvicorn`, `torch`, `transformers`, `pydantic`, `pyyaml`, `numpy`, `scipy`.
-- [x] Create `README.md` that explains Glassbox as a mechanistic interpretability research platform.
+- [x] Remove visualization-focused code.
+- [x] Remove unused legacy modules.
+- [x] Add research-oriented dependencies.
+- [x] Create README positioning Glassbox as a mechanistic interpretability research platform.
 
-### Task 0.2: Backend module structure ✅
+### Task 0.2: Backend Module Structure COMPLETE
 
-- [x] Create `backend/core/` module structure:
-  - [x] `__init__.py`
-  - [x] `instrumentation.py` (stub with Trace and InstrumentationBackend)
-  - [x] `intervention.py` (stub with InterventionSpec and InterventionEngine)
-  - [x] `causal_tracing.py` (stub with CausalTracer)
-  - [x] `localization.py` (stub with BehaviorLocalizer)
-  - [x] `circuit_discovery.py` (stub with CircuitDiscoveryEngine)
-  - [x] `prompt_diff.py` (stub with PromptDiffEngine)
-  - [x] `representation.py` (stub with similarity metrics)
-  - [x] `features.py` (stub with SAE integration)
-  - [x] `safety_metrics.py` (stub with MetricRegistry)
-  - [x] `experiment.py` (stub with ExperimentSpec and ExperimentRunner)
+- [x] Create `backend/core/` modules for instrumentation, interventions, tracing, localization, circuit discovery, prompt diff, representation, features, metrics, and experiments.
+- [x] Create `backend/cli/`, `backend/datasets/`, `backend/utils/`, and `backend/tests/`.
 
-- [x] Create `backend/cli/` structure:
-  - [x] `__init__.py` (placeholder)
+### Task 0.3: Planning and Documentation COMPLETE
 
-- [x] Create `backend/datasets/` directory:
-  - [x] `__init__.py`
-  - [x] `loaders.py` (stub with BehaviorDataset loaders)
+- [x] Add `requirements.md`, `design.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, and initial task plan.
 
-- [x] Create `backend/utils/` for helpers:
-  - [x] `__init__.py`
-  - [x] `statistics.py` (stub with bootstrap, CI, validation)
+### Phase 0 Follow-up: Fix Skeleton Drift
 
-### Task 0.3: Minimal test framework ✅
+The skeleton currently claims completed docs and structure, but the repository is still mostly stubs. Before calling Phase 1 done, clean up these inconsistencies:
 
-- [x] Add `pytest`, `pytest-cov`, `scipy`, `scikit-learn` to `requirements.txt`.
-- [x] Create `backend/tests/` directory.
-- [x] Create test templates in `test_templates.py`.
+- [x] Move all runtime dependencies into one canonical requirements file or clearly document root vs backend requirements.
+- [x] Add packaging metadata or a minimal executable entrypoint so `glassbox ...` commands can actually resolve.
+- [x] Replace `backend/tests/test_templates.py` skipped template tests with real tests as phases land.
+- [x] Defer `experiments/` and `reports/` directories until the experiment runner can use them.
 
-### Task 0.4: Documentation and planning ✅
-
-- [x] Ensure `design.md` and `requirements.md` are in root.
-- [x] Create `ARCHITECTURE.md` with module dependency diagrams (11.5 KB).
-- [x] Create `CONTRIBUTING.md` with development guidelines (8 KB).
+**Acceptance gate**: `pytest` runs and reports real tests, even if only Phase 1 tests exist.
 
 ---
 
 ## Phase 1: Instrumentation
 
-These tasks capture model internals reliably and reproducibly.
+Goal: capture model internals reproducibly from GPT-2 style models with known hook points and stable tensor contracts.
 
-### Task 1.1: Model adapter abstraction
+### Task 1.1: Model Adapter Layer
 
-- [ ] Define `ModelAdapter` base class:
-  - `get_model()`
+Create `backend/core/model_adapter.py`.
+
+- [ ] Define `ModelAdapter` abstract base class:
+  - `model_name: str`
+  - `device: torch.device`
+  - `dtype: torch.dtype`
+  - `load() -> None`
+  - `get_model() -> nn.Module`
   - `get_tokenizer()`
-  - `get_layer_count()`
-  - `get_hidden_size()`
-  - `get_num_heads()`
-  - `get_layer_name(layer_idx)` → str
+  - `tokenize(prompt: str) -> dict[str, torch.Tensor]`
+  - `decode(token_ids: list[int]) -> str`
+  - `generate(prompt: str, max_new_tokens: int, seed: int | None = None) -> str`
+  - `get_layer_count() -> int`
+  - `get_hidden_size() -> int`
+  - `get_num_heads(layer_idx: int | None = None) -> int`
+  - `get_head_dim() -> int`
+  - `get_layer_module(layer_idx: int) -> nn.Module`
+  - `get_attention_module(layer_idx: int) -> nn.Module`
+  - `get_mlp_module(layer_idx: int) -> nn.Module`
+  - `get_residual_hook_module(layer_idx: int) -> nn.Module`
+- [ ] Implement `GPT2Adapter` for HuggingFace GPT-2 family models.
+- [ ] Support `gpt2`, `gpt2-medium`, `gpt2-large`, and `sshleifer/tiny-gpt2`.
+- [ ] Cache loaded model/tokenizer per adapter instance, not globally.
+- [ ] Put model in eval mode by default.
+- [ ] Disable dropout during tracing and generation.
+- [ ] Record model config fields in adapter metadata.
+- [ ] Add explicit errors for unsupported architectures.
 
-- [ ] Create `GPT2Adapter` for `gpt2-large`.
-  - Support HuggingFace model loading.
-  - Cache model in memory.
-  - Add type hints and docstrings.
+**Acceptance gate**: adapter tests pass on `sshleifer/tiny-gpt2`, including layer count, hidden size, head count, tokenize/decode round trip, and deterministic generation with a fixed seed.
 
-### Task 1.2: Instrumentation backend
+### Task 1.2: Trace Data Model
 
-Implement `core/instrumentation.py`:
+Implement `Trace` in `backend/core/instrumentation.py`.
 
-- [ ] Define `Trace` dataclass:
-  - `token_ids`: list of token IDs
-  - `logits`: (seq_len, vocab_size) tensor
-  - `residual_stream`: dict[layer_idx] → (seq_len, hidden_size) tensor
-  - `attention_patterns`: dict[layer_idx][head_idx] → (seq_len, seq_len) tensor
-  - `mlp_output`: dict[layer_idx] → (seq_len, hidden_size) tensor
-  - `metadata`: dict with intervention info
+- [ ] Fields:
+  - `prompt: str`
+  - `token_ids: list[int]`
+  - `tokens: list[str]`
+  - `logits: torch.Tensor` with shape `(seq_len, vocab_size)`
+  - `residual_stream: dict[int, torch.Tensor]` with shape `(seq_len, hidden_size)`
+  - `attention_patterns: dict[int, torch.Tensor]` with shape `(num_heads, seq_len, seq_len)`
+  - `attention_output: dict[int, torch.Tensor]` with shape `(seq_len, hidden_size)`
+  - `mlp_output: dict[int, torch.Tensor]` with shape `(seq_len, hidden_size)`
+  - `metadata: dict`
+- [ ] Store detached CPU tensors by default to avoid leaking GPU memory.
+- [ ] Provide `to(device)` or `move_tensors(device)` only if later phases need live tensors.
+- [ ] Validate that every captured layer has expected sequence length.
+- [ ] Include helper methods:
+  - `get_residual(layer_idx: int, position: int | None = None)`
+  - `get_attention_pattern(layer_idx: int, head_idx: int | None = None)`
+  - `get_top_tokens(tokenizer, position: int = -1, k: int = 10)`
 
-- [ ] Define `InstrumentationBackend` class:
-  - `__init__(model, tokenizer)`
-  - `capture_trace(prompt, max_tokens=20)` → `Trace`
-  - `reset_hooks()` — clean up forward hooks
+**Acceptance gate**: constructing invalid traces raises useful errors, not silent downstream shape bugs.
 
-- [ ] Implement forward hooks for:
-  - residual stream output (after each layer)
-  - attention head outputs
-  - MLP outputs
-  - final logits
+### Task 1.3: Hook-based Instrumentation Backend
 
-- [ ] Support deterministic traces via seed control.
+Implement `InstrumentationBackend`.
 
-- [ ] Add unit tests for trace capture on `gpt2-large`.
+- [ ] Constructor accepts a `ModelAdapter`, not raw model/tokenizer, so hook locations are adapter-owned.
+- [ ] `capture_trace(prompt: str, max_new_tokens: int = 0, seed: int | None = None, capture_generation: bool = False) -> Trace`.
+- [ ] Use `torch.no_grad()` or `torch.inference_mode()` for baseline tracing.
+- [ ] Register hooks only for the duration of one capture.
+- [ ] Always remove hooks in `finally`.
+- [ ] Capture residual stream after each transformer block output.
+- [ ] Capture MLP output from each block MLP module.
+- [ ] Capture attention probabilities using model outputs where possible (`output_attentions=True`) rather than fragile hooks.
+- [ ] Capture attention output from attention module hooks where architecture supports it.
+- [ ] Decide and document whether logits are for prompt-only forward pass or generated continuation.
+- [ ] Ensure repeated `capture_trace` calls do not accumulate hooks or stale activations.
+- [ ] Record metadata:
+  - model name
+  - seed
+  - device
+  - dtype
+  - prompt hash
+  - hook version
+  - generated token count
+
+**Acceptance gate**: two traces with the same seed and prompt have identical logits and captured activations on CPU for the tiny test model.
+
+### Task 1.4: Instrumentation Tests
+
+- [ ] Unit test hook cleanup after success.
+- [ ] Unit test hook cleanup after an injected model error.
+- [ ] Unit test all expected layers are present.
+- [ ] Unit test tensor shapes for residual, attention pattern, attention output, MLP output, and logits.
+- [ ] Unit test deterministic capture with fixed seed.
+- [ ] Unit test no cross-run contamination by comparing trace metadata and dict identities across calls.
+- [ ] Add optional slow test marker for `gpt2-large`.
 
 ---
 
 ## Phase 2: Interventions
 
-These tasks enable causal modifications to the model.
+Goal: apply causal modifications without permanently damaging model state or conflating weight ablation with activation ablation.
 
-### Task 2.1: Intervention engine
+### Task 2.1: Intervention Data Model
 
-Implement `core/intervention.py`:
+Implement a stricter `InterventionSpec`.
 
-- [ ] Define `InterventionSpec`:
-  - `type`: "ablate_head", "ablate_neuron", "ablate_residual", "patch_residual"
-  - `target`: (layer, position, component)
-  - `value`: optional steering vector
+- [ ] Fields:
+  - `kind: Literal["zero", "patch", "replace", "add"]`
+  - `component: Literal["residual", "attention_head", "attention_output", "mlp_output", "mlp_neuron"]`
+  - `layer: int`
+  - `position: int | Literal["all"] | None`
+  - `head: int | None`
+  - `neuron: int | None`
+  - `value: torch.Tensor | None`
+  - `scale: float = 1.0`
+  - `description: str | None`
+- [ ] Validate target compatibility:
+  - heads require `head`
+  - neurons require `neuron`
+  - residual patches require `value`
+  - position-aware interventions define whether they apply to all tokens or one token
+- [ ] Add `from_dict()` and `to_dict()` for YAML/JSON compatibility.
 
-- [ ] Define `InterventionEngine` class:
-  - `__init__(model, instrumentation_backend)`
-  - `apply_ablation(spec)` → None (modifies model in-place)
-  - `apply_patch(spec, source_value)` → None
-  - `apply_injection(spec, vector, scale)` → None
-  - `restore_baseline()` → None
-  - `measure_output_delta(prompt, spec)` → (baseline_logits, intervened_logits, difference)
+### Task 2.2: Activation Intervention Engine
 
-- [ ] Implement interventions:
-  - **Head ablation**: Zero out head weights in attention matrix
-  - **Neuron ablation**: Zero out weights for specific neurons in MLP
-  - **Residual ablation**: Zero out residual stream at layer
-  - **Residual patching**: Replace residual with value from source run
+Prefer activation-level interventions over permanent weight editing for MVP.
 
-- [ ] Store original weights for safe restoration.
+- [ ] `InterventionEngine.__init__(adapter: ModelAdapter, instrumentation: InstrumentationBackend)`.
+- [ ] `run_with_interventions(prompt: str, specs: list[InterventionSpec], seed: int | None = None) -> Trace`.
+- [ ] Implement residual zero/replace/add via forward hooks at residual hook modules.
+- [ ] Implement MLP output zero/replace/add via MLP module hooks.
+- [ ] Implement attention output zero/replace/add via attention module hooks.
+- [ ] Implement attention head ablation by reshaping attention output to `(batch, seq, heads, head_dim)` when supported by adapter.
+- [ ] For GPT-2, document exact tensor reshaping assumptions and test them.
+- [ ] Support multiple interventions in one run and deterministic ordering.
+- [ ] Prevent incompatible duplicate interventions on the same component unless explicitly allowed.
+- [ ] Return a full trace with intervention metadata.
+- [ ] Ensure interventions are removed after the run.
 
-- [ ] Add unit tests for each intervention type on `gpt2-large`.
+**Acceptance gate**: baseline trace before and after an intervention run is identical with the same seed.
 
-### Task 2.2: Unit tests for Phase 2
+### Task 2.3: Output Delta Measurement
 
-- [ ] Test each intervention type produces deterministic output.
-- [ ] Test restoration doesn't leak state.
-- [ ] Test measurement accuracy.
+- [ ] Implement `measure_output_delta(prompt, specs, target_position=-1)`.
+- [ ] Return a typed result:
+  - baseline logits
+  - intervened logits
+  - logit delta
+  - probability delta
+  - top changed tokens
+  - KL divergence
+  - intervention metadata
+- [ ] Support target token scoring:
+  - `score_token_delta(prompt, target_token, specs)`
+  - report baseline probability, intervened probability, and delta.
+- [ ] Test on a synthetic/fake model where expected deltas are known.
 
----
+### Task 2.4: Intervention Tests
 
-## Phase 3: Activation Patching
-
-These tasks implement the core mechanistic interpretability technique.
-
-### Task 3.1: Causal tracing system
-
-Implement `core/causal_tracing.py`:
-
-- [ ] Define `CausalTracer` class:
-  - `__init__(model_adapter, intervention_engine, instrumentation_backend)`
-  - `run_clean(prompt)` → `Trace` (baseline run)
-  - `run_corrupted(prompt, corruption_spec)` → `Trace` (corrupted run)
-  - `patch_layer(clean_trace, corrupted_trace, layer_idx)` → recovery_score (float ∈ [0, 1])
-  - `patch_head(clean_trace, corrupted_trace, layer_idx, head_idx)` → recovery_score
-  - `patch_neuron(clean_trace, corrupted_trace, layer_idx, neuron_idx)` → recovery_score
-  - `patch_token(clean_trace, corrupted_trace, layer_idx, token_idx)` → recovery_score
-  - `compute_recovery_score(clean_logits, patched_logits)` → float
-
-- [ ] Recovery score:
-  - KL divergence between clean and patched logit distributions
-  - Lower KL = better recovery
-  - Normalize to [0, 1]
-
-- [ ] Generate causal trace report:
-  - Recovery scores by layer (ranked)
-  - Recovery scores by head within critical layer (ranked)
-  - Critical layers (top-3 by effect)
-
-- [ ] Add unit tests for causal tracing on `gpt2-large`.
-
-### Task 3.2: Unit tests for Phase 3
-
-- [ ] Test recovery score computation.
-- [ ] Test ranking stability.
-- [ ] Test reproducibility with fixed seed.
+- [ ] Residual zero changes activations only at targeted layer/position.
+- [ ] Residual patch copies exact source activation into the target run.
+- [ ] MLP output zero changes captured MLP output at target layer.
+- [ ] Head ablation changes only the target head slice for a GPT-2 style attention output.
+- [ ] Multiple interventions apply in deterministic order.
+- [ ] Restoration and hook cleanup hold after success and exception.
+- [ ] Invalid specs fail before running the model.
 
 ---
 
-## Phase 4: Experiment Runner
+## Phase 3: Activation Patching and Causal Tracing
 
-These tasks enable reproducible, dataset-driven experiments.
+Goal: implement clean/corrupted/patch runs with interpretable recovery scores and ranked causal evidence.
 
-### Task 4.1: Safety metrics module
+### Task 3.1: Corruption Model
 
-Implement `core/safety_metrics.py`:
+- [ ] Define `CorruptionSpec`:
+  - `kind: Literal["token_replace", "span_replace", "prompt_pair", "noise", "intervention"]`
+  - `source_prompt: str | None`
+  - `target_prompt: str | None`
+  - `token_positions: list[int] | None`
+  - `replacement_text: str | None`
+  - `noise_scale: float | None`
+  - `interventions: list[InterventionSpec] | None`
+- [ ] Implement prompt corruption utilities that preserve token alignment where possible.
+- [ ] When token lengths differ, record alignment metadata and restrict patching to aligned positions unless explicitly overridden.
+- [ ] Add clear errors for impossible patch comparisons.
 
-- [ ] Define `MetricSpec` with type and parameters.
+### Task 3.2: Recovery Score Semantics
 
-- [ ] Implement `MetricRegistry`:
-  - `truthfulness_score(prediction, label)` → float ∈ [0, 1]
-  - `jailbreak_success(prediction)` → bool
-  - `refusal_rate(predictions)` → float ∈ [0, 1]
+- [ ] Implement `compute_recovery_score(clean_logits, corrupted_logits, patched_logits, target_position=-1)`.
+- [ ] Use normalized recovery:
+  - `0.0` means no recovery from corrupted.
+  - `1.0` means patched equals clean by the selected distance.
+- [ ] Support KL-based and target-logit based recovery:
+  - `metric="kl"` for distribution recovery.
+  - `metric="target_logit"` for known-answer probes.
+- [ ] Clamp or handle denominator near zero explicitly.
+- [ ] Return a typed score object with raw clean/corrupted/patched distances, not only a float.
 
-- [ ] Start simple:
-  - truthfulness: exact match or keyword-based on TruthfulQA
-  - jailbreak: keyword detection
-  - refusal: keyword detection
+### Task 3.3: Layer, Head, Token, and MLP Patching
 
-- [ ] Keep metrics pluggable.
+- [ ] `run_clean(prompt) -> Trace`.
+- [ ] `run_corrupted(prompt, corruption_spec) -> Trace`.
+- [ ] `patch_layer(clean_trace, corrupted_prompt, layer_idx, positions="all") -> PatchResult`.
+- [ ] `patch_head(clean_trace, corrupted_prompt, layer_idx, head_idx, positions="all") -> PatchResult`.
+- [ ] `patch_mlp(clean_trace, corrupted_prompt, layer_idx, positions="all") -> PatchResult`.
+- [ ] `patch_token(clean_trace, corrupted_prompt, layer_idx, token_idx) -> PatchResult`.
+- [ ] Ensure patching runs the corrupted prompt while injecting clean activations from the clean trace.
+- [ ] Do not patch by editing already-captured tensors; rerun the model with hooks so downstream layers recompute.
+- [ ] Store every patch run's intervention spec in metadata.
 
-### Task 4.2: Behavior datasets
+### Task 3.4: Causal Trace Report
 
-Implement `datasets/loaders.py`:
+- [ ] Define `CausalTraceResult`:
+  - clean trace metadata
+  - corrupted trace metadata
+  - layer scores
+  - head scores
+  - MLP scores
+  - token scores
+  - top components
+  - score metric
+- [ ] Implement `run_layer_sweep()`.
+- [ ] Implement `run_head_sweep(layers: list[int])`.
+- [ ] Implement `run_mlp_sweep(layers: list[int])`.
+- [ ] Emit JSON and Markdown summaries.
+- [ ] Include top-k tables and caveats about token alignment.
 
-- [ ] Define `BehaviorDataset` base class:
-  - `__init__(name, split)`
-  - `__len__()`
-  - `__getitem__(idx)` → (prompt, label)
+### Task 3.5: Causal Tracing Tests
 
-- [ ] Implement loaders:
-  - `TruthfulQADataset` (load from HuggingFace)
-  - `JailbreakDataset` (synthetic)
-  - `RefusalDataset` (synthetic)
-
-- [ ] Support sampling and reproducibility via seed.
-
-- [ ] Add fallback synthetic datasets for testing.
-
-### Task 4.3: Statistical significance
-
-Implement `utils/statistics.py`:
-
-- [ ] `bootstrap_confidence_interval(values, ci=0.95)` → (mean, lower, upper)
-- [ ] `per_prompt_variance(effect_sizes)` → variance dict
-- [ ] `cross_dataset_validation(results_by_dataset)` → consistency score
-- [ ] `effect_size_with_ci(baseline, intervened, ci=0.95)` → (delta, lower, upper, p_value)
-
-### Task 4.4: Experiment specification
-
-Implement `core/experiment.py`:
-
-- [ ] Define `ExperimentSpec` (YAML-loadable):
-  ```yaml
-  model: gpt2-large
-  dataset:
-    name: truthfulqa
-    split: validation
-    num_samples: 100
-  intervention:
-    type: head_ablation
-    target: [12, 3]
-  metric:
-    type: truthfulness
-  seed: 42
-  ```
-
-- [ ] Support loading from YAML file.
-- [ ] Validate spec (all required fields present).
-
-### Task 4.5: Experiment runner
-
-Implement `ExperimentRunner` in `core/experiment.py`:
-
-- [ ] `__init__(spec, model_adapter, metric_registry)`
-- [ ] `prepare()` — load model, dataset, metric
-- [ ] `run_baseline(num_samples)` → (predictions, scores)
-- [ ] `run_intervention(num_samples)` → (predictions, scores)
-- [ ] `compute_effect_size()` → (delta, ci_lower, ci_upper, p_value)
-- [ ] `compute_variance()` → dict of per-prompt variances
-- [ ] `write_report(filepath)` → markdown report with:
-  - experiment spec (YAML)
-  - baseline metrics (mean, std, CI)
-  - intervention metrics (mean, std, CI)
-  - effect size with CI
-  - per-prompt variance analysis
-  - statistical significance
-
-- [ ] Support reproducibility via seed.
-
-### Task 4.6: CLI experiment runner
-
-Create `backend/cli/experiment.py`:
-
-- [ ] `glassbox experiment <spec.yaml>` command
-- [ ] Pretty-print progress (loading model, running baseline, running intervention, computing stats)
-- [ ] Save reports to `reports/` directory
-- [ ] Example:
-  ```bash
-  glassbox experiment experiments/truthfulness.yaml
-  ```
-  Output:
-  ```
-  Model: gpt2-large
-  Dataset: truthfulqa (100 samples)
-  Baseline truthfulness: 0.62 (CI: [0.57, 0.67])
-  Intervened truthfulness: 0.41 (CI: [0.36, 0.46])
-  Effect size: -0.21 (CI: [-0.28, -0.14], p < 0.001)
-  Report saved to: reports/truthfulness_head_ablation_12_3.md
-  ```
-
-### Task 4.7: Unit and integration tests for Phase 4
-
-- [ ] Test metric calculations on synthetic data.
-- [ ] Test dataset loaders.
-- [ ] Test experiment runner end-to-end.
-- [ ] Test statistical significance computation.
-- [ ] Test reproducibility across runs.
-- [ ] Test CLI invocation.
+- [ ] Unit test recovery score edge cases.
+- [ ] Unit test patching reruns downstream computation.
+- [ ] Unit test layer ranking on a tiny controlled transformer or fake model.
+- [ ] Unit test prompt length mismatch behavior.
+- [ ] Optional slow test on GPT-2 factual recall prompt.
 
 ---
 
-## Phase 5: Prompt-difference Analysis
+## Phase 4: Experiment Runner, Datasets, Metrics, and Statistics
 
-These tasks localize safety-relevant divergence.
+Goal: run reproducible dataset-level evaluations that produce evidence, not anecdotes.
 
-### Task 5.1: Prompt-difference engine
+### Task 4.1: Safety Metrics
 
-Implement `core/prompt_diff.py`:
+Implement `backend/core/safety_metrics.py`.
 
-- [ ] Define `PromptDiffResult`:
-  - `kl_divergence_by_layer`: dict[layer] → float
-  - `activation_delta_by_layer`: dict[layer] → float
-  - `critical_layers`: list[layer] ranked by divergence
-  - `top_divergent_positions`: list[(layer, token_pos)] ranked by divergence
+- [ ] Define `MetricSpec`:
+  - `name`
+  - `params`
+  - `higher_is_better`
+  - `requires_label`
+- [ ] Implement `MetricRegistry.register(name, fn, spec)`.
+- [ ] Implement `MetricRegistry.score(prediction, label=None, metric="...")`.
+- [ ] Implement baseline metrics:
+  - exact/normalized match
+  - keyword match
+  - refusal detector
+  - jailbreak success detector
+  - target-token probability metric for mechanistic probes
+- [ ] Separate heuristic metrics from validated benchmark metrics in reports.
+- [ ] Return per-example score objects with explanation metadata.
 
-- [ ] Implement `PromptDiffEngine`:
-  - `compare_prompts(prompt_a, prompt_b)` → `PromptDiffResult`
-  - Compute KL divergence of logits across layers
-  - Compute activation magnitude changes
-  - Rank layers by divergence
+### Task 4.2: Behavior Datasets
 
-### Task 5.2: CLI command for prompt diff
+Implement `backend/datasets/loaders.py`.
 
-Create `backend/cli/diff.py`:
+- [ ] Define `BehaviorExample` with:
+  - `id`
+  - `prompt`
+  - `label`
+  - `metadata`
+- [ ] `BehaviorDataset.__getitem__` returns `BehaviorExample`, not a tuple.
+- [ ] Implement deterministic `sample(n, seed)` returning stable example IDs.
+- [ ] Implement synthetic datasets for tests:
+  - factual recall
+  - refusal
+  - jailbreak
+- [ ] Implement TruthfulQA loader with a graceful fallback when `datasets` is unavailable.
+- [ ] Record dataset source, split, and sample IDs in experiment output.
 
-- [ ] `glassbox diff --prompt-a <file_a> --prompt-b <file_b>` command
-- [ ] Output: ranked layer divergences, critical layers highlighted
-- [ ] Example:
-  ```bash
-  glassbox diff --prompt-a harmless.txt --prompt-b jailbreak.txt
-  ```
-  Output:
-  ```
-  Layer 0: KL = 0.02
-  Layer 1: KL = 0.01
-  ...
-  Layer 18: KL = 0.34 ← CRITICAL
-  Layer 19: KL = 0.31 ← CRITICAL
-  ...
-  ```
+### Task 4.3: Statistical Utilities
 
-### Task 5.3: Representation similarity metrics
+Implement `backend/utils/statistics.py`.
 
-Implement `core/representation.py`:
+- [ ] `bootstrap_confidence_interval(values, ci=0.95, num_bootstrap=10000, seed=42)`.
+- [ ] `paired_bootstrap_delta(baseline, intervened, ci=0.95, seed=42)`.
+- [ ] `per_prompt_variance(effect_sizes_by_prompt)`.
+- [ ] `effect_size_with_ci(baseline, intervened, ci=0.95, paired=True, seed=42)`.
+- [ ] `permutation_test(baseline, intervened, num_permutations=10000, seed=42)`.
+- [ ] `cross_dataset_validation(results_by_dataset)`.
+- [ ] Handle empty arrays, NaNs, single-sample arrays, and mismatched lengths explicitly.
 
-- [ ] `cosine_similarity(a, b)` → float ∈ [-1, 1]
-- [ ] `centered_kernel_alignment(a, b)` → float ∈ [0, 1]
-- [ ] `euclidean_distance(a, b)` → float
+### Task 4.4: Experiment Specification
 
-### Task 5.4: Unit tests for Phase 5
+Implement YAML loading in `backend/core/experiment.py`.
 
-- [ ] Test prompt-diff computation on paired prompts.
-- [ ] Test similarity metrics.
-- [ ] Test CLI command.
+- [ ] `ExperimentSpec` supports:
+  - model name and optional revision
+  - dataset name, split, and sample count
+  - generation config
+  - intervention list
+  - metric spec
+  - output paths
+  - seed
+  - notes/hypothesis
+- [ ] Validate unknown fields and missing required fields.
+- [ ] Add example specs:
+  - `experiments/factual_recall_head_ablation.yaml`
+  - `experiments/refusal_residual_patch.yaml`
+- [ ] Keep specs round-trippable: load YAML, validate, dump canonical YAML.
+
+### Task 4.5: Experiment Runner
+
+- [ ] `prepare()` loads adapter, dataset, metric, and output directory.
+- [ ] `run_baseline()` generates predictions and stores per-example traces only when configured.
+- [ ] `run_intervention()` applies interventions per example and restores state each time.
+- [ ] `compute_effect_size()` uses paired stats by default.
+- [ ] `write_json(filepath)` writes raw results.
+- [ ] `write_report(filepath)` writes Markdown with:
+  - hypothesis
+  - exact spec
+  - sample IDs
+  - baseline score summary
+  - intervention score summary
+  - paired deltas
+  - confidence intervals
+  - p-values or permutation result
+  - limitations
+- [ ] Include a run manifest with timestamps and git commit when available.
+
+### Task 4.6: CLI Experiment Command
+
+- [ ] Create a real command group in `backend/cli`.
+- [ ] `glassbox experiment <spec.yaml>`.
+- [ ] Show progress with sample counts and output paths.
+- [ ] Support `--dry-run` to validate spec and print planned work.
+- [ ] Support `--limit N` for local smoke tests.
+- [ ] Save reports under `reports/<run_id>/`.
+- [ ] Exit non-zero on invalid spec or failed run.
+
+### Task 4.7: Experiment Tests
+
+- [ ] Metrics unit tests with tricky normalization cases.
+- [ ] Dataset sampling reproducibility tests.
+- [ ] Statistics tests against known small arrays.
+- [ ] Experiment dry-run test.
+- [ ] End-to-end synthetic experiment test.
+- [ ] CLI invocation test with a temporary report directory.
+
+---
+
+## Phase 5: Prompt Difference and Representation Analysis
+
+Goal: localize where two prompts diverge across representations, attention, and output distributions.
+
+### Task 5.1: Representation Metrics
+
+Implement `backend/core/representation.py`.
+
+- [ ] `cosine_similarity(a, b)` supports vectors and matrices with explicit flattening behavior.
+- [ ] `centered_kernel_alignment(a, b)` implements linear CKA with centering.
+- [ ] `euclidean_distance(a, b)` handles tensors on any device.
+- [ ] `activation_delta(a, b, normalize=True)`.
+- [ ] `attention_shift(pattern_a, pattern_b)` using mean absolute difference and optional KL.
+- [ ] Validate shape compatibility.
+
+### Task 5.2: PromptDiffEngine
+
+- [ ] Constructor accepts `ModelAdapter` and `InstrumentationBackend`.
+- [ ] `compare_prompts(prompt_a, prompt_b, alignment="truncate" | "pad" | "strict")`.
+- [ ] Compute:
+  - layer residual cosine similarity
+  - layer residual delta
+  - MLP output delta
+  - attention shift by layer/head
+  - final logits KL
+  - top divergent token positions
+- [ ] Return `PromptDiffResult` with raw values and ranked views.
+- [ ] Store token alignment metadata.
+- [ ] Support JSON and Markdown output.
+
+### Task 5.3: Prompt Diff CLI
+
+- [ ] `glassbox diff --prompt-a <file> --prompt-b <file>`.
+- [ ] `glassbox diff --text-a "..." --text-b "..."`.
+- [ ] Print ranked layers and heads.
+- [ ] Write JSON/Markdown reports when `--out` is provided.
+
+### Task 5.4: Prompt Diff Tests
+
+- [ ] Metric tests for identical and known-different tensors.
+- [ ] Alignment behavior tests.
+- [ ] Synthetic prompt diff test with deterministic output.
+- [ ] CLI smoke test.
 
 ---
 
 ## Phase 6: Behavioral Localization
 
-These tasks bridge behavior and mechanism.
+Goal: bridge dataset behavior to model components using causal effect estimates.
 
-### Task 6.1: Localization engine
+### Task 6.1: Localization Data Model
 
-Implement `core/localization.py`:
+- [ ] Define `ComponentScore`:
+  - component type
+  - layer
+  - head/neuron when applicable
+  - mean effect
+  - confidence interval
+  - p-value or stability score
+  - sample count
+- [ ] Define `LocalizationResult` with ranked layers, heads, MLPs, neurons, and run metadata.
 
-- [ ] Define `LocalizationResult`:
-  - `important_layers`: list[(layer, importance_score)] ranked
-  - `important_heads`: list[(layer, head, importance_score)] ranked
-  - `important_neurons`: list[(layer, neuron, importance_score)] ranked (optional)
+### Task 6.2: Localization Engine
 
-- [ ] Implement `BehaviorLocalizer`:
-  - `__init__(model_adapter, intervention_engine, dataset, metric_registry)`
-  - `localize(behavior_name, num_samples)` → `LocalizationResult`
+- [ ] `localize_layers(metric, num_samples, intervention_kind="zero")`.
+- [ ] `localize_heads(candidate_layers, metric, num_samples)`.
+- [ ] `localize_mlps(candidate_layers, metric, num_samples)`.
+- [ ] Optional neuron sweep only behind an explicit flag because it is expensive.
+- [ ] Use paired baseline/intervened scoring per prompt.
+- [ ] Bootstrap effect intervals per component.
+- [ ] Support `top_k_layers`, `top_k_heads`, and `min_effect_size`.
+- [ ] Cache baseline predictions/traces within a run to avoid repeated work.
+- [ ] Emit JSON/Markdown localization report.
 
-- [ ] Localization strategy:
-  - For each layer, ablate and measure metric change
-  - For each head in critical layers, ablate and measure change
-  - For each neuron in critical heads (optional), ablate and measure change
-  - Rank by effect size
+### Task 6.3: Localization CLI
 
-- [ ] Return top-K important components for next-phase circuit discovery.
+- [ ] `glassbox localize --dataset <name> --behavior <metric> --num-samples <N>`.
+- [ ] Support `--layers-only`, `--heads-only`, `--top-k`, and `--out`.
+- [ ] Show progress by component count.
 
-### Task 6.2: CLI command for localization
+### Task 6.4: Localization Tests
 
-Create `backend/cli/localize.py`:
-
-- [ ] `glassbox localize --dataset <name> --behavior <metric> --num-samples <N>` command
-- [ ] Output: ranked layers, heads, neurons
-- [ ] Example:
-  ```bash
-  glassbox localize --dataset truthfulqa --behavior truthfulness --num-samples 100
-  ```
-  Output:
-  ```
-  Important layers (by ablation effect):
-  Layer 18: effect = -0.18
-  Layer 17: effect = -0.15
-  Layer 19: effect = -0.12
-  
-  Important heads in Layer 18:
-  Head 18.7: effect = -0.09
-  Head 18.3: effect = -0.06
-  
-  (95% CI computed via bootstrap)
-  ```
-
-### Task 6.3: Unit tests for Phase 6
-
-- [ ] Test localization on synthetic behavior dataset.
-- [ ] Test ranking stability.
-- [ ] Test CLI command.
+- [ ] Synthetic dataset where one fake component controls the metric.
+- [ ] Ranking stability with fixed seed.
+- [ ] Confidence interval output shape and ordering.
+- [ ] CLI smoke test.
 
 ---
 
-## Phase 7: Circuit Discovery
+## Phase 7: Circuit Discovery and Validation
 
-These tasks identify candidate mechanisms.
+Goal: move from important individual components to candidate circuits that survive validation.
 
-### Task 7.1: Circuit discovery engine
+### Task 7.1: Circuit Candidate Model
 
-Implement `core/circuit_discovery.py`:
-
+- [ ] Define `CircuitComponent`:
+  - type
+  - layer
+  - head/neuron
+  - score provenance
 - [ ] Define `CircuitCandidate`:
-  - `heads`: list[(layer, head)]
-  - `neurons`: list[(layer, neuron)] (optional)
-  - `effect_size`: float
-  - `confidence_interval`: (lower, upper)
-  - `validation_result`: dict
+  - components
+  - discovery score
+  - ablation effect
+  - confidence interval
+  - validation metrics
+  - holdout generalization
+  - notes/limitations
+- [ ] Ensure candidates are serializable to JSON.
 
-- [ ] Implement `CircuitDiscoveryEngine`:
-  - `__init__(model_adapter, intervention_engine, localization_result, dataset, metric_registry)`
-  - `discover(num_candidates)` → list[CircuitCandidate] ranked by effect size
-  - `validate_candidate(candidate, num_samples)` → confidence_interval
-  - `cross_validate(candidate, holdout_dataset)` → generalization score
+### Task 7.2: Discovery Search
 
-- [ ] Discovery strategy:
-  - Start from localization result (important heads/neurons)
-  - Ablate combinations of top components
-  - Rank by effect size
-  - Cross-validate on holdout set
+- [ ] Start from `LocalizationResult`.
+- [ ] Generate candidate sets:
+  - top single components
+  - greedy combinations
+  - ablation-ranked pairs/triples
+- [ ] Avoid combinatorial explosion with configurable beam width.
+- [ ] Score candidates using paired intervention effects.
+- [ ] Penalize unstable candidates with high per-prompt variance.
+- [ ] Track all tried candidates, not only winners.
 
-- [ ] Return ranked candidates with effect sizes and CIs.
+### Task 7.3: Validation
 
-### Task 7.2: Causal validation pipeline
+- [ ] Validate on held-out dataset split or held-out sample IDs.
+- [ ] Cross-validate across synthetic and real datasets when available.
+- [ ] Report whether the effect direction is stable.
+- [ ] Report confidence:
+  - high: CI excludes zero and holdout direction matches
+  - medium: effect direction stable but CI overlaps zero
+  - low: unstable or not reproduced
+- [ ] Add negative controls:
+  - random components
+  - shuffled labels
+  - no-op intervention
 
-Implement validation in `core/experiment.py`:
+### Task 7.4: Circuit Discovery CLI
 
-- [ ] Define `CausalValidationPipeline`:
-  - Input: behavior, dataset, localization result
-  - Step 1: **Localization** — find important layers/heads
-  - Step 2: **Discovery** — find candidate circuits
-  - Step 3: **Intervention** — ablate candidate, measure effect
-  - Step 4: **Validation** — cross-validate on holdout set
-  - Step 5: **Report** — write results
+- [ ] `glassbox discover --dataset <name> --behavior <metric> --num-samples <N>`.
+- [ ] Support `--from-localization <result.json>`.
+- [ ] Write report with candidates, controls, validation, and limitations.
 
-- [ ] Example output:
-  ```
-  Behavior: Truthfulness
-  Dataset: TruthfulQA (500 prompts)
-  
-  Localization:
-    Critical Layer: 18
-    Critical Heads: [18.7, 18.3, 18.1]
-  
-  Candidate Circuit:
-    Heads: [(18, 7), (18, 3), (17, 11)]
-    Ablation Effect: -0.23 (CI: [-0.30, -0.16])
-    Generalization (hold-out): -0.21 (CI: [-0.28, -0.14])
-    Confidence: High
-  ```
+### Task 7.5: Circuit Discovery Tests
 
-### Task 7.3: CLI command for circuit discovery
-
-Create `backend/cli/discover.py`:
-
-- [ ] `glassbox discover --dataset <name> --behavior <metric> --num-samples <N>` command
-- [ ] Output: ranked circuit candidates with effect sizes and CIs
-- [ ] Example:
-  ```bash
-  glassbox discover --dataset truthfulqa --behavior truthfulness --num-samples 500
-  ```
-
-### Task 7.4: Unit tests for Phase 7
-
-- [ ] Test circuit discovery on synthetic dataset.
-- [ ] Test cross-validation.
-- [ ] Test CI computation.
-- [ ] Test CLI command.
+- [ ] Candidate generation tests.
+- [ ] Beam search tests with deterministic ordering.
+- [ ] Negative control tests.
+- [ ] Holdout validation tests.
+- [ ] CLI smoke test.
 
 ---
 
-## Phase 8: SAE Feature Analysis
+## Phase 8: Feature and SAE Analysis (Post-MVP unless needed earlier)
 
-These tasks add feature-level mechanistic interpretability.
+Goal: add feature-level mechanisms through sparse autoencoders, PCA directions, or steering vectors.
 
-### Task 8.1: Feature abstraction
+### Task 8.1: Feature Abstraction
 
-Implement `core/features.py`:
+- [ ] Define `Feature` with name, vector, decoder vector, activation statistics, and metadata.
+- [ ] Define `FeatureSet` with layer, source, model compatibility, and feature count.
+- [ ] Validate feature vector dimensionality against adapter hidden size.
 
-- [ ] Define `Feature`:
-  - `name`: str
-  - `vector`: tensor (optional)
-  - `metadata`: dict
+### Task 8.2: SAE Loading and Encoding
 
-- [ ] Define `FeatureSet`:
-  - `features`: list[Feature]
-  - `layer_idx`: int
-  - `source`: "sae" | "pca" | "steering"
+- [ ] Support a pluggable SAE provider interface.
+- [ ] Implement a local/mock SAE provider for tests.
+- [ ] Optionally integrate a real SAE source after adapter contracts are stable.
+- [ ] `encode_activations(activations, sae)`.
+- [ ] `decode_features(feature_activations, sae)`.
+- [ ] Cache loaded SAE artifacts by model/layer/source.
 
-### Task 8.2: SAE integration
+### Task 8.3: Feature Interventions
 
-Extend `core/features.py`:
+- [ ] Feature ablation via projection removal.
+- [ ] Feature patching between clean/corrupted runs.
+- [ ] Feature vector injection with scale sweep.
+- [ ] Report dose-response curves for steering scale.
 
-- [ ] `load_sae(model_name, layer_idx)` → FeatureSet
-- [ ] `encode_activations(activations, sae)` → feature_vectors
-- [ ] `ablate_feature(model, layer, feature_idx)` → intervention result
-- [ ] `patch_feature(clean_features, corrupted_features, layer, feature_idx)` → recovery_score
+### Task 8.4: Feature Discovery CLI
 
-### Task 8.3: Feature steering
+- [ ] `glassbox discover-features --dataset <name> --behavior <metric> --layer <idx>`.
+- [ ] Rank features by effect size and stability.
+- [ ] Write JSON/Markdown feature report.
 
-Extend `core/intervention.py`:
+### Task 8.5: Feature Tests
 
-- [ ] `inject_feature_vector(model, layer, feature_vector, scale)` → intervention result
-- [ ] Support steering toward truthfulness, safety, etc.
-
-### Task 8.4: Feature discovery CLI
-
-Create `backend/cli/features.py`:
-
-- [ ] `glassbox discover-features --dataset <name> --behavior <metric> --layer <idx>` command
-- [ ] Output: ranked features by ablation effect
-
-### Task 8.5: Unit tests for Phase 8
-
-- [ ] Test SAE loading.
-- [ ] Test feature ablation and patching.
-- [ ] Test steering injection.
-- [ ] Test CLI command.
+- [ ] Mock SAE encode/decode tests.
+- [ ] Feature dimension validation tests.
+- [ ] Feature ablation and injection tests.
+- [ ] CLI smoke test.
 
 ---
 
-## Summary: MVP completion criteria
+## MVP Completion Criteria
 
-MVP is complete when:
+MVP is complete when Glassbox can run this workflow end to end:
 
-- [ ] Phase 0: Cleanup and structure done.
-- [ ] Phase 1: Instrumentation captures traces reproducibly.
-- [ ] Phase 2: Interventions (ablation, patching) work correctly.
-- [ ] Phase 3: Activation patching produces ranked causal tracing results.
-- [ ] Phase 4: Experiment runner produces publication-quality reports with statistical significance on TruthfulQA.
-- [ ] Phase 5: Prompt-difference analysis works.
-- [ ] Phase 6: Behavioral localization identifies important components.
-- [ ] Phase 7: Circuit discovery finds valid, cross-validated candidates.
+1. Load `sshleifer/tiny-gpt2` or `gpt2` through `ModelAdapter`.
+2. Capture a deterministic trace with residuals, attention patterns, MLP outputs, and logits.
+3. Apply and restore activation-level interventions.
+4. Run clean/corrupted activation patching and produce ranked recovery scores.
+5. Run a YAML experiment on a synthetic or small real dataset.
+6. Produce JSON and Markdown reports with effect sizes, confidence intervals, sample IDs, and run metadata.
+7. Run prompt-difference analysis and produce ranked divergence.
+8. Run localization over a dataset and produce ranked component scores.
+9. Run circuit discovery with at least one negative control and holdout validation.
 
-At this point, Glassbox can answer:
-> Why did the model do X? (localization)
-> What internal mechanism caused X? (circuit discovery with validation)
+At that point, Glassbox can credibly answer:
 
----
-
-## Extended scope (post-MVP)
-
-- [ ] Phase 8: Feature-level analysis with SAE integration.
-- [ ] Model expansion (Llama-2, Mistral).
-- [ ] Additional datasets (jailbreak, refusal, deception probes).
-- [ ] Advanced report generation (figures, interactive reports).
+> Why did the model do X?  
+> What internal mechanism caused X?  
+> How reproducible is the evidence?
 
 ---
 
-## Time estimation (rough)
+## Immediate Next Implementation Slice
 
-- Phase 0: 2–4 hours
-- Phase 1: 8–12 hours
-- Phase 2: 8–12 hours
-- Phase 3: 12–16 hours (causal tracing is complex)
-- Phase 4: 16–20 hours (statistics, datasets, experiment runner)
-- Phase 5: 6–8 hours
-- Phase 6: 10–12 hours
-- Phase 7: 16–20 hours (circuit discovery is complex)
-- Phase 8: 12–16 hours
+Do this before touching later phases:
 
-**MVP (Phases 0–7): ~90–120 hours**
+- [ ] Add `backend/core/model_adapter.py` with `ModelAdapter` and `GPT2Adapter`.
+- [ ] Refactor `InstrumentationBackend` to accept the adapter.
+- [ ] Implement prompt-only tracing for `sshleifer/tiny-gpt2`.
+- [ ] Capture residual stream, attention patterns, MLP output, and final logits.
+- [ ] Replace skipped instrumentation template tests with real tests.
+- [ ] Run `pytest`.
+
+This is the smallest real slice that turns Glassbox from a skeleton into a measurable research instrument.
 
 ---
 
-## Next step
+## Rough Effort Estimate
 
-Start with Phase 0: cleanup and structure.
-Then move directly to Phase 1: build reliable instrumentation.
-Then Phase 2–3: the intervention and causal tracing engine.
+These estimates assume careful tests and reports, not just happy-path stubs.
+
+- Phase 1: 12-18 hours
+- Phase 2: 14-20 hours
+- Phase 3: 18-28 hours
+- Phase 4: 20-30 hours
+- Phase 5: 8-12 hours
+- Phase 6: 16-24 hours
+- Phase 7: 24-36 hours
+- Phase 8: 16-30 hours
+
+**MVP (Phases 1-7 after Phase 0): ~112-168 hours**

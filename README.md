@@ -24,6 +24,9 @@ Glassbox enables causal intervention research on transformer models through:
 # Install dependencies
 pip install -r requirements.txt
 
+# Install the local CLI
+pip install -e .
+
 # Run an experiment
 glassbox experiment experiments/truthfulness.yaml
 
@@ -74,6 +77,10 @@ glassbox discover --dataset truthfulqa --behavior truthfulness --num-samples 500
 APIs come later. The core artifact is a research instrument.
 
 ## Development
+
+The canonical dependency list is `requirements.txt` at the repository root.
+`backend/requirements.txt` exists only as a compatibility shim for tools that
+expect a backend-local requirements file.
 
 See `CONTRIBUTING.md` for development guidelines.
 See `ARCHITECTURE.md` for module dependencies.
